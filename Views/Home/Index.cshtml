@@ -1,0 +1,166 @@
+﻿@{
+    ViewData["Title"] = "AI Chatbot";
+}
+
+<div class="chatbot-container">
+    <div class="chat-header">
+        <h1>AI Chatbot</h1>
+        <button id="newChatBtn" class="new-chat-btn">New Chat</button>
+    </div>
+
+    <div id="chatMessages" class="chat-messages">
+        <div class="welcome-message">
+            <h2>Welcome to AI Chatbot</h2>
+            <p>Ask me anything and I'll help you!</p>
+        </div>
+    </div>
+
+    <div class="chat-input-container">
+        <textarea id="userInput" class="chat-input" placeholder="Type your message here..." rows="1"></textarea>
+        <button id="askBtn" class="ask-btn">Ask</button>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        let chatHistory = [];
+        let isGenerating = false;
+
+        const chatMessages = document.getElementById('chatMessages');
+        const userInput = document.getElementById('userInput');
+        const askBtn = document.getElementById('askBtn');
+        const newChatBtn = document.getElementById('newChatBtn');
+
+        // Auto-resize textarea
+        userInput.addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+
+        // Send message on Enter (Shift+Enter for new line)
+        userInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                sendMessage();
+            }
+        });
+
+        askBtn.addEventListener('click', sendMessage);
+        newChatBtn.addEventListener('click', startNewChat);
+
+        async function sendMessage() {
+            const message = userInput.value.trim();
+            if (!message || isGenerating) return;
+
+            // Add user message to UI
+            addMessageToUI('user', message);
+            chatHistory.push({ role: 'user', content: message });
+
+            // Clear input
+            userInput.value = '';
+            userInput.style.height = 'auto';
+
+            // Disable ask button
+            setGenerating(true);
+
+            // Create assistant message container
+            const assistantMessageDiv = createMessageElement('assistant');
+            const messageContent = assistantMessageDiv.querySelector('.message-content');
+            chatMessages.appendChild(assistantMessageDiv);
+            scrollToBottom();
+
+            try {
+                const response = await fetch('/api/chat/stream', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        message: message,
+                        history: chatHistory
+                    })
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder();
+                let assistantMessage = '';
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value);
+                    const lines = chunk.split('\n');
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const data = line.substring(6);
+                            if (data === '[DONE]') {
+                                break;
+                            }
+                            assistantMessage += data;
+                            messageContent.textContent = assistantMessage;
+                            scrollToBottom();
+                        }
+                    }
+                }
+
+                chatHistory.push({ role: 'assistant', content: assistantMessage });
+            } catch (error) {
+                messageContent.textContent = 'Error: Failed to get response. Please try again.';
+                console.error('Error:', error);
+            }
+
+            setGenerating(false);
+        }
+
+        function addMessageToUI(role, content) {
+            const messageDiv = createMessageElement(role);
+            const messageContent = messageDiv.querySelector('.message-content');
+            messageContent.textContent = content;
+            chatMessages.appendChild(messageDiv);
+            scrollToBottom();
+        }
+
+        function createMessageElement(role) {
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message ${role}-message`;
+
+            const avatar = document.createElement('div');
+            avatar.className = 'message-avatar';
+            avatar.textContent = role === 'user' ? 'U' : 'AI';
+
+            const contentDiv = document.createElement('div');
+            contentDiv.className = 'message-content';
+
+            messageDiv.appendChild(avatar);
+            messageDiv.appendChild(contentDiv);
+
+            return messageDiv;
+        }
+
+        function setGenerating(generating) {
+            isGenerating = generating;
+            askBtn.disabled = generating;
+            askBtn.textContent = generating ? 'Generating...' : 'Ask';
+            askBtn.style.opacity = generating ? '0.6' : '1';
+            askBtn.style.cursor = generating ? 'not-allowed' : 'pointer';
+        }
+
+        function startNewChat() {
+            chatHistory = [];
+            chatMessages.innerHTML = `
+                <div class="welcome-message">
+                    <h2>Welcome to AI Chatbot</h2>
+                    <p>Ask me anything and I'll help you!</p>
+                </div>
+            `;
+            userInput.value = '';
+            userInput.style.height = 'auto';
+        }
+
+        function scrollToBottom() {
+            chatMessages.scrollTop = chatMessages.scrollHeight;
+        }
+    </script>
+}
